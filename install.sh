@@ -2,7 +2,7 @@
 set -euo pipefail
 
 if [[ $EUID -eq 0 ]]; then
-    echo "Please run this script as your normal user (not with sudo). It will prompt for sudo when needed."
+    echo "Please run this script as your normal user (not with sudo)." >&2
     exit 1
 fi
 
@@ -12,6 +12,10 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 CONTROL_SRC="$SCRIPT_DIR/src/zenbook-webcam-control"
 TOGGLE_SRC="$SCRIPT_DIR/src/zenbook-webcam-toggle"
 SERVICE_SRC="$SCRIPT_DIR/src/webcam-persist.service"
+EVENT_SERVICE_SRC="$SCRIPT_DIR/src/webcam-event-restore.service"
+
+IR_RULE="/etc/udev/rules.d/99-zenbook-disable-ir.rules"
+RESTORE_RULE="/etc/udev/rules.d/99-zenbook-webcam-restore.rules"
 
 validate_usb_id() {
     [[ "$1" =~ ^[0-9]+(-[0-9]+)*(\.[0-9]+)*$ ]]
@@ -34,11 +38,11 @@ choose_index() {
 
     echo "$prompt" >&2
     for i in "${!labels[@]}"; do
-        printf '  %d) %s\n' "$((i + 1))" "${labels[$i]}" >&2
+        printf '%d) %s\n' "$((i + 1))" "${labels[$i]}" >&2
     done
 
     while true; do
-        read -rp "Choose a number: " answer
+        read -r -p "Choose a number: " answer
         if [[ "$answer" =~ ^[0-9]+$ ]] &&
            ((answer >= 1 && answer <= ${#labels[@]})); then
             printf '%d\n' "$((answer - 1))"
@@ -48,9 +52,7 @@ choose_index() {
     done
 }
 
-echo "=== ASUS ZenBook Webcam Toggle Installer (Fedora / KDE Plasma) ==="
-
-for file in "$CONTROL_SRC" "$TOGGLE_SRC" "$SERVICE_SRC"; do
+for file in "$CONTROL_SRC" "$TOGGLE_SRC" "$SERVICE_SRC" "$EVENT_SERVICE_SRC"; do
     [[ -f "$file" ]] || {
         echo "Required file is missing: $file" >&2
         exit 1
@@ -62,9 +64,19 @@ command -v flock >/dev/null 2>&1 || {
     exit 1
 }
 
-# Find possible camera devices.
+command -v sudo >/dev/null 2>&1 || {
+    echo "The sudo command is required." >&2
+    exit 1
+}
+
+if [[ ! "$TARGET_USER" =~ ^[a-zA-Z0-9_.-]+$ ]]; then
+    echo "The account name cannot safely be written to the sudoers rule." >&2
+    exit 1
+fi
+
+echo "=== ASUS ZenBook Webcam Toggle Installer (Fedora/KDE Plasma) ==="
+
 shopt -s nullglob
-device_paths=()
 device_ids=()
 device_labels=()
 
@@ -73,19 +85,19 @@ for dev in /sys/bus/usb/devices/*; do
        grep -qiE 'UVC|WebCam|Camera' "$dev/product"; then
         id="$(basename "$dev")"
         product="$(cat "$dev/product")"
-        device_paths+=("$dev")
         device_ids+=("$id")
         device_labels+=("$id — $product")
     fi
 done
 
 if ((${#device_ids[@]})); then
-    selected_index="$(choose_index \
-        "Select the webcam device:" "${device_labels[@]}")"
+    selected_index="$(
+        choose_index "Select the webcam device:" "${device_labels[@]}"
+    )"
     BUS_ID="${device_ids[$selected_index]}"
 else
     echo "No matching webcam product name was detected."
-    read -rp "Enter the webcam USB Bus ID (e.g., 1-3): " BUS_ID
+    read -r -p "Enter the webcam USB Bus ID (e.g., 1-3): " BUS_ID
 fi
 
 if ! validate_usb_id "$BUS_ID" ||
@@ -94,7 +106,6 @@ if ! validate_usb_id "$BUS_ID" ||
     exit 1
 fi
 
-# Find possible IR interfaces under the selected USB device.
 ir_ids=()
 ir_labels=()
 
@@ -111,53 +122,70 @@ IR_INTERFACE=""
 DISABLE_IR="n"
 
 if ((${#ir_ids[@]})); then
-    selected_index="$(choose_index \
-        "Select the IR interface:" "${ir_labels[@]}")"
+    selected_index="$(
+        choose_index "Select the IR interface:" "${ir_labels[@]}"
+    )"
     IR_INTERFACE="${ir_ids[$selected_index]}"
-
-    read -rp "Disable this IR interface ($IR_INTERFACE) on device events? [Y/n]: " DISABLE_IR
+    read -r -p "Disable this IR interface ($IR_INTERFACE) on device events? [Y/n]: " \
+        DISABLE_IR
     DISABLE_IR="${DISABLE_IR:-Y}"
 fi
 
-if [[ -n "$IR_INTERFACE" ]] &&
-   ! validate_ir_interface "$IR_INTERFACE"; then
+if [[ -n "$IR_INTERFACE" ]] && ! validate_ir_interface "$IR_INTERFACE"; then
     echo "Invalid IR interface ID: $IR_INTERFACE" >&2
     exit 1
 fi
 
-# Check the account name before placing it in sudoers syntax.
-if [[ ! "$TARGET_USER" =~ ^[a-zA-Z0-9_.-]+$ ]]; then
-    echo "The account name cannot safely be written to the sudoers rule." >&2
+DISABLE_IR_CONF="false"
+if [[ "$DISABLE_IR" =~ ^[Yy]$ ]] && [[ -n "$IR_INTERFACE" ]]; then
+    DISABLE_IR_CONF="true"
+fi
+
+if [[ "$DISABLE_IR_CONF" == "true" ]]; then
+    legacy_ir_rule="ACTION==\"bind|add\",SUBSYSTEM==\"usb\",KERNEL==\"$IR_INTERFACE\",DRIVER==\"uvcvideo\",RUN+=\"/usr/local/libexec/zenbook-webcam-control unbind-ir\""
+
+    if sudo test -e "$IR_RULE" &&
+       ! sudo grep -qF '# Managed by zenbook-webcam installer' "$IR_RULE" &&
+       ! sudo grep -Fxq "$legacy_ir_rule" "$IR_RULE"; then
+        echo "Refusing to overwrite an unrelated udev rule: $IR_RULE" >&2
+        exit 1
+    fi
+fi
+
+if sudo test -e "$RESTORE_RULE" &&
+   ! sudo grep -qF '# Managed by zenbook-webcam installer' "$RESTORE_RULE"; then
+    echo "Refusing to overwrite an unrelated udev rule: $RESTORE_RULE" >&2
     exit 1
 fi
 
 echo "Selected webcam: $BUS_ID"
-[[ -n "$IR_INTERFACE" ]] && echo "Selected IR interface: $IR_INTERFACE"
+if [[ -n "$IR_INTERFACE" ]]; then
+    echo "Selected IR interface: $IR_INTERFACE"
+fi
 
 echo "Installing system files..."
-sudo install -o root -g root -Dm755 "$TOGGLE_SRC" \
-    /usr/local/bin/zenbook-webcam-toggle
-sudo install -o root -g root -Dm755 "$CONTROL_SRC" \
-    /usr/local/libexec/zenbook-webcam-control
+
+sudo install -o root -g root -D -m 0755 \
+    "$TOGGLE_SRC" /usr/local/bin/zenbook-webcam-toggle
+sudo install -o root -g root -D -m 0755 \
+    "$CONTROL_SRC" /usr/local/libexec/zenbook-webcam-control
 
 {
     printf 'BUS_ID="%s"\n' "$BUS_ID"
     if [[ -n "$IR_INTERFACE" ]]; then
         printf 'IR_INTERFACE="%s"\n' "$IR_INTERFACE"
     fi
+    printf 'DISABLE_IR="%s"\n' "$DISABLE_IR_CONF"
 } | sudo tee /etc/zenbook-webcam.conf >/dev/null
 
 sudo chown root:root /etc/zenbook-webcam.conf
 sudo chmod 0644 /etc/zenbook-webcam.conf
 
-# Install a rule for this user and this single helper action only.
 sudo install -d -o root -g root -m 0755 /etc/sudoers.d
 sudoers_stage="/etc/sudoers.d/zenbook-webcam-toggle.new"
 
 printf '%s ALL=(root) NOPASSWD: /usr/local/libexec/zenbook-webcam-control toggle\n' \
-    "$TARGET_USER" |
-    sudo tee "$sudoers_stage" >/dev/null
-
+    "$TARGET_USER" | sudo tee "$sudoers_stage" >/dev/null
 sudo chown root:root "$sudoers_stage"
 sudo chmod 0440 "$sudoers_stage"
 
@@ -170,35 +198,45 @@ fi
 sudo mv -f "$sudoers_stage" /etc/sudoers.d/zenbook-webcam-toggle
 sudo visudo -c >/dev/null
 
-# Store the installing account for uninstall cleanup.
 printf '%s\n' "$TARGET_USER" |
     sudo tee /var/lib/zenbook-webcam-installed-user >/dev/null
 sudo chown root:root /var/lib/zenbook-webcam-installed-user
 sudo chmod 0600 /var/lib/zenbook-webcam-installed-user
 
-# Install and enable boot-time state restoration.
-sudo install -o root -g root -Dm644 "$SERVICE_SRC" \
-    /etc/systemd/system/webcam-persist.service
+sudo install -o root -g root -D -m 0644 \
+    "$SERVICE_SRC" /etc/systemd/system/webcam-persist.service
+sudo install -o root -g root -D -m 0644 \
+    "$EVENT_SERVICE_SRC" /etc/systemd/system/webcam-event-restore.service
+
+printf '# Managed by zenbook-webcam installer\nACTION=="add", SUBSYSTEM=="usb", KERNEL=="%s", TAG+="systemd", ENV{SYSTEMD_WANTS}+="webcam-event-restore.service"\n' \
+    "$BUS_ID" | sudo tee "$RESTORE_RULE" >/dev/null
+sudo chown root:root "$RESTORE_RULE"
+sudo chmod 0644 "$RESTORE_RULE"
+
+if [[ "$DISABLE_IR_CONF" == "true" ]]; then
+    {
+        printf '# Managed by zenbook-webcam installer\n'
+        printf 'ACTION=="add", SUBSYSTEM=="usb", KERNEL=="%s", DRIVER=="uvcvideo", RUN+="/usr/local/libexec/zenbook-webcam-control unbind-ir"\n' \
+            "$IR_INTERFACE"
+    } | sudo tee "$IR_RULE" >/dev/null
+
+    sudo chown root:root "$IR_RULE"
+    sudo chmod 0644 "$IR_RULE"
+elif sudo grep -qF '# Managed by zenbook-webcam installer' "$IR_RULE" 2>/dev/null; then
+    sudo rm -f "$IR_RULE"
+fi
+
 sudo systemctl daemon-reload
 sudo systemctl enable webcam-persist.service >/dev/null
+sudo udevadm control --reload-rules
 
-# Optionally disable the selected IR interface on udev events.
-if [[ "$DISABLE_IR" =~ ^[Yy]$ ]] && [[ -n "$IR_INTERFACE" ]]; then
-    cat <<EOF | sudo tee /etc/udev/rules.d/99-zenbook-disable-ir.rules >/dev/null
-ACTION=="bind|add", SUBSYSTEM=="usb", KERNEL=="$IR_INTERFACE", DRIVER=="uvcvideo", RUN+="/usr/local/libexec/zenbook-webcam-control unbind-ir"
-EOF
-
-    sudo chown root:root /etc/udev/rules.d/99-zenbook-disable-ir.rules
-    sudo chmod 0644 /etc/udev/rules.d/99-zenbook-disable-ir.rules
-    sudo udevadm control --reload-rules
+if [[ "$DISABLE_IR_CONF" == "true" ]]; then
     sudo /usr/local/libexec/zenbook-webcam-control unbind-ir
 fi
 
-# Register KDE shortcut if the configuration tool is available.
 if command -v kwriteconfig6 >/dev/null 2>&1; then
     mkdir -p "$HOME/.local/share/applications"
-
-    cat <<'EOF' > "$HOME/.local/share/applications/zenbook-webcam-toggle.desktop"
+    cat > "$HOME/.local/share/applications/zenbook-webcam-toggle.desktop" <<'EOF'
 [Desktop Entry]
 Type=Application
 Name=Toggle ZenBook Webcam

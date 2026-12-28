@@ -4,23 +4,26 @@ set -euo pipefail
 CONTROL="/usr/local/libexec/zenbook-webcam-control"
 
 if ! result="$(sudo "$CONTROL" toggle 2>&1)"; then
+    logger -t zenbook-webcam-toggle -- "$result" || true
     notify-send -a "System" -i dialog-error "ZenBook Webcam" \
-        "Could not toggle camera: $result"
+        "Could not toggle camera: $result" || true
     exit 1
 fi
 
 case "$result" in
     disabled)
-        notify-send -a "System" -i camera-off-symbolic "Webcam" \
-            "Camera Disabled"
+        notify-send -a "System" -i camera-off-symbolic \
+            "Webcam" "Camera Disabled" || true
         ;;
     enabled)
-        notify-send -a "System" -i camera-on-symbolic "Webcam" \
-            "Camera Enabled"
+        notify-send -a "System" -i camera-on-symbolic \
+            "Webcam" "Camera Enabled" || true
         ;;
     *)
-        notify-send -a "System" -i dialog-error "ZenBook Webcam" \
-            "Unexpected response from control script"
+        logger -t zenbook-webcam-toggle \
+            "Unexpected response from control script: $result" || true
+        notify-send -a "System" -i dialog-error \
+            "ZenBook Webcam" "Unexpected response from control script" || true
         exit 1
         ;;
 esac

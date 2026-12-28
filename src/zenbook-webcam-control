@@ -11,8 +11,13 @@ fail() {
     exit 1
 }
 
-[[ $EUID -eq 0 ]] || fail "must be run as root"
-[[ $# -ge 1 ]] || fail "missing action"
+if [[ $EUID -ne 0 ]]; then
+    fail "must be run as root"
+fi
+
+if [[ $# -lt 1 ]]; then
+    fail "missing action"
+fi
 
 action="$1"
 shift
@@ -33,6 +38,7 @@ read_config_value() {
 
         key="${key#"${key%%[![:space:]]*}"}"
         key="${key%"${key##*[![:space:]]}"}"
+
         [[ "$key" == "$wanted_key" ]] || continue
 
         value="${value#"${value%%[![:space:]]*}"}"
@@ -92,6 +98,10 @@ bind_usb() {
     fi
 
     usb_device_bound || fail "USB device did not bind: $BUS_ID"
+
+    if [[ "$DISABLE_IR" == "true" ]] && validate_ir_interface "$IR_INTERFACE"; then
+        unbind_ir || true
+    fi
 }
 
 unbind_usb() {
@@ -129,9 +139,9 @@ unbind_ir() {
 
 BUS_ID=""
 IR_INTERFACE=""
+DISABLE_IR="false"
 
 if [[ -f "$CONF_FILE" ]]; then
-    # This helper is privileged: refuse config files writable by non-root users.
     [[ "$(stat -c '%u' "$CONF_FILE")" == "0" ]] ||
         fail "configuration file must be owned by root"
 
@@ -144,6 +154,7 @@ if [[ -f "$CONF_FILE" ]]; then
 
     BUS_ID="$(read_config_value BUS_ID || true)"
     IR_INTERFACE="$(read_config_value IR_INTERFACE || true)"
+    DISABLE_IR="$(read_config_value DISABLE_IR || printf 'false')"
 fi
 
 case "$action" in
@@ -154,11 +165,11 @@ case "$action" in
         ;;
 esac
 
-# Serialize state-changing actions, including toggles from multiple callers.
 command -v flock >/dev/null 2>&1 || fail "flock is required"
+
 install -d -m 0755 /run/lock
 exec 9>"$LOCK_FILE"
-flock -x 9
+flock -w 5 -x 9 || fail "timed out waiting for lock"
 
 case "$action" in
     bind)
@@ -196,7 +207,7 @@ case "$action" in
 
     state)
         [[ $# -eq 1 ]] || fail "state requires one argument"
-        [[ "$1" == "disabled" || "$1" == "enabled" ]] ||
+        [[ "$1" == disabled || "$1" == enabled ]] ||
             fail "invalid state"
         write_state "$1" || fail "could not save state"
         ;;
@@ -205,14 +216,12 @@ case "$action" in
         [[ $# -eq 0 ]] || fail "unexpected arguments"
         validate_usb_id "$BUS_ID" || fail "invalid or missing BUS_ID"
 
-        if [[ ! -f "$STATE_FILE" ]]; then
-            exit 0
-        fi
-
+        [[ -f "$STATE_FILE" ]] || exit 0
         saved_state="$(cat "$STATE_FILE")"
+
         case "$saved_state" in
             disabled)
-                # A missing device at boot is not an error; a later boot can retry.
+                # The device may not be present on this boot or event.
                 if usb_device_exists; then
                     unbind_usb
                 fi

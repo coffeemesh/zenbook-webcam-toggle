@@ -1,0 +1,13 @@
+[Unit]
+Description=Restore ASUS ZenBook Webcam State After USB Appearance
+After=local-fs.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/libexec/zenbook-webcam-control restore
+User=root
+Group=root
+PrivateTmp=true
+ProtectHome=true
+NoNewPrivileges=true
+ProtectKernelModules=true
