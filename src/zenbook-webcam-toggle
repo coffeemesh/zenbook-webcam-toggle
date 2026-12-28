@@ -1,42 +1,26 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-CONF_FILE="/etc/zenbook-webcam.conf"
+CONTROL="/usr/local/libexec/zenbook-webcam-control"
 
-if [[ ! -f "$CONF_FILE" ]]; then
-    notify-send -a "System" -i dialog-error "ZenBook Webcam" "Configuration missing ($CONF_FILE)"
+if ! result="$(sudo "$CONTROL" toggle 2>&1)"; then
+    notify-send -a "System" -i dialog-error "ZenBook Webcam" \
+        "Could not toggle camera: $result"
     exit 1
 fi
 
-BUS_ID=""
-while IFS='=' read -r key value; do
-    if [[ "$key" == "BUS_ID" ]]; then
-        value="${value//[$'\t\r\n ']/}"
-        value="${value#\"}"
-        value="${value%\"}"
-        value="${value#\'}"
-        value="${value%\'}"
-        BUS_ID="$value"
-        break
-    fi
-done < "$CONF_FILE"
-
-[[ -n "$BUS_ID" ]] || {
-    notify-send -a "System" -i dialog-error "ZenBook Webcam" "BUS_ID not set in $CONF_FILE"
-    exit 1
-}
-
-if [[ ! "$BUS_ID" =~ ^[0-9]+(-[0-9]+)*(\.[0-9]+)*$ ]]; then
-    notify-send -a "System" -i dialog-error "ZenBook Webcam" "Invalid BUS_ID in $CONF_FILE"
-    exit 1
-fi
-
-if [[ -e "/sys/bus/usb/drivers/usb/$BUS_ID" ]]; then
-    sudo /usr/local/libexec/zenbook-webcam-control unbind
-    sudo /usr/local/libexec/zenbook-webcam-control state disabled
-    notify-send -a "System" -i camera-off-symbolic "Webcam" "Camera Disabled"
-else
-    sudo /usr/local/libexec/zenbook-webcam-control bind
-    sudo /usr/local/libexec/zenbook-webcam-control state enabled
-    notify-send -a "System" -i camera-on-symbolic "Webcam" "Camera Enabled"
-fi
+case "$result" in
+    disabled)
+        notify-send -a "System" -i camera-off-symbolic "Webcam" \
+            "Camera Disabled"
+        ;;
+    enabled)
+        notify-send -a "System" -i camera-on-symbolic "Webcam" \
+            "Camera Enabled"
+        ;;
+    *)
+        notify-send -a "System" -i dialog-error "ZenBook Webcam" \
+            "Unexpected response from control script"
+        exit 1
+        ;;
+esac

@@ -3,29 +3,12 @@ set -euo pipefail
 
 CONF_FILE="/etc/zenbook-webcam.conf"
 STATE_FILE="/var/lib/zenbook-webcam-state"
+USB_DRIVER="/sys/bus/usb/drivers/usb"
+LOCK_FILE="/run/lock/zenbook-webcam-control.lock"
 
 fail() {
     echo "zenbook-webcam-control: $*" >&2
     exit 1
-}
-
-read_config_value() {
-    local key="$1"
-    local line value
-
-    while IFS= read -r line || [[ -n "$line" ]]; do
-        if [[ "$line" =~ ^${key}[[:space:]]*=[[:space:]]*([^#[:space:]]+) ]]; then
-            value="${BASH_REMATCH[1]}"
-            value="${value%\"}"
-            value="${value#\"}"
-            value="${value%\'}"
-            value="${value#\'}"
-            printf '%s' "$value"
-            return 0
-        fi
-    done < "$CONF_FILE"
-
-    return 1
 }
 
 [[ $EUID -eq 0 ]] || fail "must be run as root"
@@ -34,12 +17,41 @@ read_config_value() {
 action="$1"
 shift
 
-BUS_ID=""
-IR_INTERFACE=""
-if [[ -f "$CONF_FILE" ]]; then
-    BUS_ID="$(read_config_value BUS_ID || true)"
-    IR_INTERFACE="$(read_config_value IR_INTERFACE || true)"
-fi
+read_config_value() {
+    local wanted_key="$1"
+    local line key value
+
+    [[ -r "$CONF_FILE" ]] || return 1
+
+    while IFS= read -r line || [[ -n "$line" ]]; do
+        [[ "$line" =~ ^[[:space:]]*# ]] && continue
+        [[ "$line" =~ ^[[:space:]]*$ ]] && continue
+        [[ "$line" == *"="* ]] || continue
+
+        key="${line%%=*}"
+        value="${line#*=}"
+
+        key="${key#"${key%%[![:space:]]*}"}"
+        key="${key%"${key##*[![:space:]]}"}"
+        [[ "$key" == "$wanted_key" ]] || continue
+
+        value="${value#"${value%%[![:space:]]*}"}"
+        value="${value%"${value##*[![:space:]]}"}"
+
+        if [[ ${#value} -ge 2 ]]; then
+            if [[ "$value" == \"*\" ]]; then
+                value="${value:1:${#value}-2}"
+            elif [[ "$value" == \'*\' ]]; then
+                value="${value:1:${#value}-2}"
+            fi
+        fi
+
+        printf '%s' "$value"
+        return 0
+    done < "$CONF_FILE"
+
+    return 1
+}
 
 validate_usb_id() {
     [[ "$1" =~ ^[0-9]+(-[0-9]+)*(\.[0-9]+)*$ ]]
@@ -49,43 +61,184 @@ validate_ir_interface() {
     [[ "$1" =~ ^[0-9]+(-[0-9]+)*(\.[0-9]+)*:[0-9]+\.[0-9]+$ ]]
 }
 
+write_state() {
+    local new_state="$1"
+    local tmp_file
+
+    install -d -m 0755 /var/lib
+    tmp_file="$(mktemp /var/lib/zenbook-webcam-state.XXXXXX)"
+
+    if ! printf '%s\n' "$new_state" > "$tmp_file" ||
+       ! chmod 0644 "$tmp_file" ||
+       ! mv -f -- "$tmp_file" "$STATE_FILE"; then
+        rm -f -- "$tmp_file"
+        return 1
+    fi
+}
+
+usb_device_exists() {
+    [[ -e "/sys/bus/usb/devices/$BUS_ID" ]]
+}
+
+usb_device_bound() {
+    [[ -e "$USB_DRIVER/$BUS_ID" ]]
+}
+
+bind_usb() {
+    usb_device_exists || fail "USB device is not present: $BUS_ID"
+
+    if ! usb_device_bound; then
+        printf '%s' "$BUS_ID" > "$USB_DRIVER/bind"
+    fi
+
+    usb_device_bound || fail "USB device did not bind: $BUS_ID"
+}
+
+unbind_usb() {
+    if usb_device_bound; then
+        printf '%s' "$BUS_ID" > "$USB_DRIVER/unbind"
+    fi
+
+    ! usb_device_bound || fail "USB device did not unbind: $BUS_ID"
+}
+
+bind_ir() {
+    local driver="/sys/bus/usb/drivers/uvcvideo"
+
+    [[ -e "/sys/bus/usb/devices/$IR_INTERFACE" ]] ||
+        fail "IR interface is not present: $IR_INTERFACE"
+
+    if [[ ! -e "$driver/$IR_INTERFACE" ]]; then
+        printf '%s' "$IR_INTERFACE" > "$driver/bind"
+    fi
+
+    [[ -e "$driver/$IR_INTERFACE" ]] ||
+        fail "IR interface did not bind: $IR_INTERFACE"
+}
+
+unbind_ir() {
+    local driver="/sys/bus/usb/drivers/uvcvideo"
+
+    if [[ -e "$driver/$IR_INTERFACE" ]]; then
+        printf '%s' "$IR_INTERFACE" > "$driver/unbind"
+    fi
+
+    ! [[ -e "$driver/$IR_INTERFACE" ]] ||
+        fail "IR interface did not unbind: $IR_INTERFACE"
+}
+
+BUS_ID=""
+IR_INTERFACE=""
+
+if [[ -f "$CONF_FILE" ]]; then
+    # This helper is privileged: refuse config files writable by non-root users.
+    [[ "$(stat -c '%u' "$CONF_FILE")" == "0" ]] ||
+        fail "configuration file must be owned by root"
+
+    conf_mode="$(stat -c '%a' "$CONF_FILE")"
+    [[ "$conf_mode" =~ ^[0-7]{3,4}$ ]] ||
+        fail "could not read configuration file permissions"
+
+    (( (8#$conf_mode & 0022) == 0 )) ||
+        fail "configuration file must not be group- or world-writable"
+
+    BUS_ID="$(read_config_value BUS_ID || true)"
+    IR_INTERFACE="$(read_config_value IR_INTERFACE || true)"
+fi
+
 case "$action" in
-    bind|unbind)
-        [[ $# -eq 0 ]] || fail "unexpected arguments"
-        validate_usb_id "$BUS_ID" || fail "invalid or missing BUS_ID"
-        sysfs_path="/sys/bus/usb/drivers/usb/$BUS_ID"
-        if [[ "$action" == "unbind" ]]; then
-            [[ -e "$sysfs_path" ]] || exit 0
-            printf '%s' "$BUS_ID" > /sys/bus/usb/drivers/usb/unbind
-        else
-            [[ -e "$sysfs_path" ]] && exit 0
-            printf '%s' "$BUS_ID" > /sys/bus/usb/drivers/usb/bind
-        fi
-        ;;
-    state)
-        [[ $# -eq 1 ]] || fail "state requires one argument"
-        [[ "$1" == "disabled" || "$1" == "enabled" ]] || fail "invalid state"
-        install -d -m0755 /var/lib
-        printf '%s\n' "$1" > "$STATE_FILE"
-        chmod 0644 "$STATE_FILE"
-        ;;
-    restore)
-        [[ $# -eq 0 ]] || fail "unexpected arguments"
-        validate_usb_id "$BUS_ID" || fail "invalid or missing BUS_ID"
-        if [[ -f "$STATE_FILE" ]] && [[ "$(cat "$STATE_FILE")" == "disabled" ]]; then
-            if [[ -e "/sys/bus/usb/drivers/usb/$BUS_ID" ]]; then
-                printf '%s' "$BUS_ID" > /sys/bus/usb/drivers/usb/unbind
-            fi
-        fi
-        ;;
-    unbind-ir)
-        [[ $# -eq 0 ]] || fail "unexpected arguments"
-        validate_ir_interface "$IR_INTERFACE" || fail "invalid or missing IR_INTERFACE"
-        if [[ -e "/sys/bus/usb/drivers/uvcvideo/$IR_INTERFACE" ]]; then
-            printf '%s' "$IR_INTERFACE" > /sys/bus/usb/drivers/uvcvideo/unbind
-        fi
+    bind|unbind|toggle|state|restore|bind-ir|unbind-ir)
         ;;
     *)
         fail "unsupported action"
+        ;;
+esac
+
+# Serialize state-changing actions, including toggles from multiple callers.
+command -v flock >/dev/null 2>&1 || fail "flock is required"
+install -d -m 0755 /run/lock
+exec 9>"$LOCK_FILE"
+flock -x 9
+
+case "$action" in
+    bind)
+        [[ $# -eq 0 ]] || fail "unexpected arguments"
+        validate_usb_id "$BUS_ID" || fail "invalid or missing BUS_ID"
+        bind_usb
+        ;;
+
+    unbind)
+        [[ $# -eq 0 ]] || fail "unexpected arguments"
+        validate_usb_id "$BUS_ID" || fail "invalid or missing BUS_ID"
+        unbind_usb
+        ;;
+
+    toggle)
+        [[ $# -eq 0 ]] || fail "unexpected arguments"
+        validate_usb_id "$BUS_ID" || fail "invalid or missing BUS_ID"
+
+        if usb_device_bound; then
+            unbind_usb
+            if ! write_state disabled; then
+                bind_usb || true
+                fail "could not save disabled state"
+            fi
+            printf '%s\n' disabled
+        else
+            bind_usb
+            if ! write_state enabled; then
+                unbind_usb || true
+                fail "could not save enabled state"
+            fi
+            printf '%s\n' enabled
+        fi
+        ;;
+
+    state)
+        [[ $# -eq 1 ]] || fail "state requires one argument"
+        [[ "$1" == "disabled" || "$1" == "enabled" ]] ||
+            fail "invalid state"
+        write_state "$1" || fail "could not save state"
+        ;;
+
+    restore)
+        [[ $# -eq 0 ]] || fail "unexpected arguments"
+        validate_usb_id "$BUS_ID" || fail "invalid or missing BUS_ID"
+
+        if [[ ! -f "$STATE_FILE" ]]; then
+            exit 0
+        fi
+
+        saved_state="$(cat "$STATE_FILE")"
+        case "$saved_state" in
+            disabled)
+                # A missing device at boot is not an error; a later boot can retry.
+                if usb_device_exists; then
+                    unbind_usb
+                fi
+                ;;
+            enabled)
+                if usb_device_exists; then
+                    bind_usb
+                fi
+                ;;
+            *)
+                fail "invalid state in $STATE_FILE"
+                ;;
+        esac
+        ;;
+
+    bind-ir)
+        [[ $# -eq 0 ]] || fail "unexpected arguments"
+        validate_ir_interface "$IR_INTERFACE" ||
+            fail "invalid or missing IR_INTERFACE"
+        bind_ir
+        ;;
+
+    unbind-ir)
+        [[ $# -eq 0 ]] || fail "unexpected arguments"
+        validate_ir_interface "$IR_INTERFACE" ||
+            fail "invalid or missing IR_INTERFACE"
+        unbind_ir
         ;;
 esac
