@@ -1,0 +1,27 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+CONF_FILE="/etc/zenbook-webcam.conf"
+STATE_FILE="/var/lib/zenbook-webcam-state"
+
+if [[ ! -f "$CONF_FILE" ]]; then
+    notify-send -a "System" -i dialog-error "ZenBook Webcam" "Configuration missing ($CONF_FILE)"
+    exit 1
+fi
+
+source "$CONF_FILE"
+
+if [[ -z "${BUS_ID:-}" ]]; then
+    notify-send -a "System" -i dialog-error "ZenBook Webcam" "BUS_ID not set in $CONF_FILE"
+    exit 1
+fi
+
+if [[ -e "/sys/bus/usb/drivers/usb/$BUS_ID" ]]; then
+    echo "$BUS_ID" | sudo /usr/bin/tee /sys/bus/usb/drivers/usb/unbind >/dev/null
+    echo "disabled" | sudo /usr/bin/tee "$STATE_FILE" >/dev/null
+    notify-send -a "System" -i camera-off-symbolic "Webcam" "Camera Disabled"
+else
+    echo "$BUS_ID" | sudo /usr/bin/tee /sys/bus/usb/drivers/usb/bind >/dev/null
+    echo "enabled" | sudo /usr/bin/tee "$STATE_FILE" >/dev/null
+    notify-send -a "System" -i camera-on-symbolic "Webcam" "Camera Enabled"
+fi
