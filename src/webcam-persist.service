@@ -1,10 +1,17 @@
 [Unit]
 Description=Restore ASUS ZenBook Webcam State on Boot
-After=multi-user.target
+After=multi-user.target local-fs.target
+Before=graphical.target
 
 [Service]
 Type=oneshot
-ExecStart=/bin/bash -c 'source /etc/zenbook-webcam.conf 2>/dev/null; if [ "$(cat /var/lib/zenbook-webcam-state 2>/dev/null)" = "disabled" ] && [ -n "$BUS_ID" ] && [ -e "/sys/bus/usb/drivers/usb/$BUS_ID" ]; then echo "$BUS_ID" > /sys/bus/usb/drivers/usb/unbind; fi'
+ExecStart=/usr/local/libexec/zenbook-webcam-control restore
+User=root
+Group=root
+PrivateTmp=true
+ProtectHome=true
+NoNewPrivileges=true
+ProtectKernelModules=true
 
 [Install]
 WantedBy=multi-user.target

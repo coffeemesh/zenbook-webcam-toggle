@@ -1,0 +1,38 @@
+name: Security report
+description: Report a non-sensitive security concern or hardening opportunity
+title: "[Security]: "
+labels:
+  - security
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Do not include sensitive exploit details or credentials in a public report.
+        For a sensitive or high-impact vulnerability, email taylandogan97+security@posteo.de instead.
+  - type: textarea
+    id: summary
+    attributes:
+      label: Summary
+      description: Describe the affected component and security impact.
+    validations:
+      required: true
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Reproduction
+      description: Provide focused reproduction steps or a proof of concept.
+    validations:
+      required: true
+  - type: textarea
+    id: environment
+    attributes:
+      label: Environment
+      description: Include Fedora, KDE Plasma, kernel, and hardware versions.
+    validations:
+      required: true
+  - type: textarea
+    id: remediation
+    attributes:
+      label: Suggested remediation
+    validations:
+      required: false
