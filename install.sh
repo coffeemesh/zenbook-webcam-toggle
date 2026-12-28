@@ -27,6 +27,11 @@ if [[ -z "$BUS_ID" ]]; then
     read -rp "Enter your webcam USB Bus ID manually (e.g., 1-3): " BUS_ID
 fi
 
+if [[ ! "$BUS_ID" =~ ^[0-9]+(-[0-9]+)*(\.[0-9]+)*$ ]]; then
+    echo "Invalid webcam USB Bus ID: $BUS_ID"
+    exit 1
+fi
+
 # 2. Check for Windows Hello IR interface
 IR_INTERFACE=""
 for iface in /sys/bus/usb/devices/"$BUS_ID":*/interface; do
@@ -43,10 +48,19 @@ if [[ -n "$IR_INTERFACE" ]]; then
     DISABLE_IR=${DISABLE_IR:-Y}
 fi
 
+if [[ -n "$IR_INTERFACE" ]] && [[ ! "$IR_INTERFACE" =~ ^[0-9]+(-[0-9]+)*(\.[0-9]+)*:[0-9]+\.[0-9]+$ ]]; then
+    echo "Invalid IR interface ID: $IR_INTERFACE"
+    exit 1
+fi
+
 # 3. Install script & configuration
 echo "Installing system files..."
 sudo install -Dm755 "$SCRIPT_DIR/src/zenbook-webcam-toggle" /usr/local/bin/zenbook-webcam-toggle
-echo "BUS_ID=\"$BUS_ID\"" | sudo tee /etc/zenbook-webcam.conf >/dev/null
+sudo install -Dm755 "$SCRIPT_DIR/src/zenbook-webcam-control" /usr/local/libexec/zenbook-webcam-control
+{
+    echo "BUS_ID=\"$BUS_ID\""
+    [[ -n "$IR_INTERFACE" ]] && echo "IR_INTERFACE=\"$IR_INTERFACE\""
+} | sudo tee /etc/zenbook-webcam.conf >/dev/null
 sudo chmod 0644 /etc/zenbook-webcam.conf
 
 # 4. Configure dedicated group & strict sudoers rule
@@ -54,7 +68,7 @@ sudo groupadd -f webcam-toggle
 sudo usermod -aG webcam-toggle "$TARGET_USER"
 
 cat << 'EOF' | sudo tee /etc/sudoers.d/zenbook-webcam-toggle >/dev/null
-%webcam-toggle ALL=(ALL) NOPASSWD: /usr/bin/tee /sys/bus/usb/drivers/usb/bind, /usr/bin/tee /sys/bus/usb/drivers/usb/unbind, /usr/bin/tee /var/lib/zenbook-webcam-state
+%webcam-toggle ALL=(root) NOPASSWD: /usr/local/libexec/zenbook-webcam-control bind, /usr/local/libexec/zenbook-webcam-control unbind, /usr/local/libexec/zenbook-webcam-control state enabled, /usr/local/libexec/zenbook-webcam-control state disabled
 EOF
 sudo chmod 0440 /etc/sudoers.d/zenbook-webcam-toggle
 sudo visudo -c >/dev/null
@@ -67,12 +81,10 @@ sudo systemctl enable webcam-persist.service >/dev/null
 # 6. Optional udev rule for IR camera
 if [[ "$DISABLE_IR" =~ ^[Yy]$ ]] && [[ -n "$IR_INTERFACE" ]]; then
     cat << EOF | sudo tee /etc/udev/rules.d/99-zenbook-disable-ir.rules >/dev/null
-ACTION=="bind|add", SUBSYSTEM=="usb", KERNEL=="$IR_INTERFACE", DRIVER=="uvcvideo", RUN+="/bin/sh -c 'echo \$kernel > /sys/bus/usb/drivers/uvcvideo/unbind'"
+ACTION=="bind|add", SUBSYSTEM=="usb", KERNEL=="$IR_INTERFACE", DRIVER=="uvcvideo", RUN+="/usr/local/libexec/zenbook-webcam-control unbind-ir"
 EOF
     sudo udevadm control --reload-rules
-    if [[ -e "/sys/bus/usb/drivers/uvcvideo/$IR_INTERFACE" ]]; then
-        echo "$IR_INTERFACE" | sudo tee /sys/bus/usb/drivers/uvcvideo/unbind >/dev/null
-    fi
+    sudo /usr/local/libexec/zenbook-webcam-control unbind-ir
     echo "Windows Hello IR camera ($IR_INTERFACE) disabled."
 fi
 

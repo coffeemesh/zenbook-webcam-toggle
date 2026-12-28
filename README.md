@@ -13,13 +13,19 @@ Features
 • Reboot Persistence: Saves the last toggle state to /var/lib/zenbook-webcam-state and restores it automatically at startup via systemd.
 • Windows Hello IR Isolation (Optional): Automatically detects and disables the secondary infrared (IR) sensor via udev so apps only list your main HD webcam, while keeping Fn + F10 working for the RGB camera.
 • Auto-Configuration: Automatically detects your camera's USB Bus ID and binds the WebCam shortcut in KDE Plasma 6 (kwriteconfig6).
-• Least-Privilege Security: Uses a dedicated webcam-toggle group with a strictly scoped 0440 sudoers rule limited to three exact sysfs/state file paths.
+• Least-Privilege Security: Uses a dedicated webcam-toggle group with exact sudoers commands for a root-owned control helper.
 
 Tested Hardware & OS
 
 • Laptop: ASUS ZenBook UX325SA / UM325SA (Azurewave USB2.0 HD UVC + IR WebCam)
 • OS: Fedora Linux (KDE Plasma Spin, Wayland)
 • Should work out of the box on most ASUS laptops using asus-nb-wmi and internal UVC webcams.
+
+## Compatibility
+
+This repository is designed primarily for Fedora Linux with KDE Plasma. The implementation relies on Fedora-style RPM packaging and standard Fedora/KDE commands such as `kwriteconfig6`, `systemctl`, `udevadm`, and `/sys/bus/usb/drivers/usb`.
+
+Ubuntu and other Debian-based distributions are not supported targets. They generally use a different package format and may not install or configure the included files as written. The Ubuntu runner in `.github/workflows/validate.yml` is used only to validate shell syntax and ShellCheck rules; it does not indicate Ubuntu support.
 
 Installation
 
@@ -41,13 +47,10 @@ bash
 How It Works & Security Model
 
 1. USB Bus Binding (/usr/local/bin/zenbook-webcam-toggle):
-Writes the detected USB Bus ID (stored in /etc/zenbook-webcam.conf) to /sys/bus/usb/drivers/usb/unbind or bind.
+Requests a fixed bind or unbind action from a root-owned helper.
 2. Scoped sudoers Rule (/etc/sudoers.d/zenbook-webcam-toggle):
-Members of the webcam-toggle group are granted NOPASSWD access only to:
-	• /usr/bin/tee /sys/bus/usb/drivers/usb/bind
-	• /usr/bin/tee /sys/bus/usb/drivers/usb/unbind
-	• /usr/bin/tee /var/lib/zenbook-webcam-state
-No shell interpreters or wildcard paths are permitted.
+Members of the webcam-toggle group may run only explicit bind, unbind, and state actions for /usr/local/libexec/zenbook-webcam-control.
+The helper reads the root-owned /etc/zenbook-webcam.conf, validates USB IDs, and performs the sysfs writes. No shell interpreters or arbitrary file-writing tools are permitted.
 3. Boot Persistence (webcam-persist.service):
 A oneshot systemd unit checks /var/lib/zenbook-webcam-state at multi-user.target and unbinds the USB device if the camera was left disabled.
 4. IR Camera Block (/etc/udev/rules.d/99-zenbook-disable-ir.rules):

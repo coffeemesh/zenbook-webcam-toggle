@@ -1,0 +1,23 @@
+name: Validate
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  shell:
+    name: Shell validation
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install shellcheck
+        run: sudo apt-get update && sudo apt-get install -y shellcheck
+      - name: Check shell syntax
+        run: |
+          bash -n install.sh uninstall.sh src/zenbook-webcam-toggle src/zenbook-webcam-control
+      - name: Run shellcheck
+        run: |
+          shellcheck install.sh uninstall.sh src/zenbook-webcam-toggle src/zenbook-webcam-control
