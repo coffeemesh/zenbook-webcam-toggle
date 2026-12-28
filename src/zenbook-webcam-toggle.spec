@@ -103,5 +103,5 @@ fi
 %{_datadir}/applications/zenbook-webcam-toggle.desktop
 
 %changelog
-* Mon Dec 28 2026 Taylan <you@example.com> - 1.0.0-1
+* Mon Dec 28 2026 Taylan <taylandogan97+contact@posteo.de> - 1.0.0-1
 - Initial RPM package for Fedora
