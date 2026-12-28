@@ -1,70 +1,64 @@
-ASUS ZenBook Webcam Toggle for Fedora & KDE Plasma
+ASUS ZenBook Webcam Toggle (Linux / KDE Plasma)
 
-
-
-A lightweight, secure utility that makes the dedicated Fn + F10 (WebCam) hardware hotkey work natively on ASUS ZenBook laptops running Fedora KDE Plasma (Wayland).
-On many ASUS laptops (such as the ZenBook UM325 / UX325 series), pressing Fn + F10 sends an ACPI/WMI WebCam keycode that Linux detects, but no desktop daemon acts on it by default. Simply unloading uvcvideo also fails whenever a browser, PipeWire, or Kamoso is holding the video node open.
-This project solves that cleanly at the USB bus level.
+A lightweight utility to enable the dedicated webcam toggle key on ASUS ZenBook laptops under Linux.
+On many ZenBook models, the hardware camera key sends a WebCam keycode that isn't bound to any action out of the box. This tool binds/unbinds the internal USB webcam driver at the kernel level, persists the camera's enabled/disabled state across reboots and suspend/resume cycles, and optionally keeps the secondary IR (Windows Hello) camera interface disabled.
 
 Features
 
-• Instant Hardware Toggle (Fn + F10): Unbinds and re-binds the internal camera USB device directly via /sys/bus/usb/drivers/usb/, disconnecting the camera immediately—even if Kamoso, OBS, or a browser tab is actively using it.
-• Native KDE Plasma Notifications: Displays OSD notifications (Camera Disabled / Camera Enabled) when toggled.
-• Reboot Persistence: Saves the last toggle state to /var/lib/zenbook-webcam-state and restores it automatically at startup via systemd.
-• Windows Hello IR Isolation (Optional): Automatically detects and disables the secondary infrared (IR) sensor via udev so apps only list your main HD webcam, while keeping Fn + F10 working for the RGB camera.
-• Auto-Configuration: Automatically detects your camera's USB Bus ID and binds the WebCam shortcut in KDE Plasma 6 (kwriteconfig6).
-• Least-Privilege Security: Uses a dedicated webcam-toggle group with exact sudoers commands for a root-owned control helper.
+• Hardware-Level Toggle: Binds and unbinds the webcam USB device via /sys/bus/usb/drivers/usb rather than just muting video streams.
+• State Persistence: Automatically restores your last chosen camera state (enabled or disabled) on cold boot, reboot, and sleep/wake via systemd and udev.
+• Optional IR Camera Suppression: Automatically unbinds the infrared (IR) uvcvideo interface when the camera is active, preventing apps from accidentally defaulting to the grainy IR sensor.
+• Desktop Integration: Registers a global KDE Plasma shortcut (WebCam) and sends desktop OSD notifications on toggle.
+• Least-Privilege Execution: Uses a scoped sudoers rule allowing only the installing user to invoke the toggle action without a password prompt.
 
-Tested Hardware & OS
+Requirements
 
-• Laptop: ASUS ZenBook UX325SA / UM325SA (Azurewave USB2.0 HD UVC + IR WebCam)
-• OS: Fedora Linux (KDE Plasma Spin, Wayland)
-• Should work out of the box on most ASUS laptops using asus-nb-wmi and internal UVC webcams.
+• Linux with systemd and udev (tested on Fedora KDE Plasma)
+• bash, sudo, flock (util-linux)
+• Optional: kwriteconfig6 (for automatic KDE shortcut registration) and notify-send (libnotify, for OSD notifications)
 
-## Compatibility
+Repository Structure
 
-This repository is designed primarily for Fedora Linux with KDE Plasma. The implementation relies on Fedora-style RPM packaging and standard Fedora/KDE commands such as `kwriteconfig6`, `systemctl`, `udevadm`, and `/sys/bus/usb/drivers/usb`.
-
-Ubuntu and other Debian-based distributions are not supported targets. They generally use a different package format and may not install or configure the included files as written. The Ubuntu runner in `.github/workflows/validate.yml` is used only to validate shell syntax and ShellCheck rules; it does not indicate Ubuntu support.
+Code anzeigen
+Diagramm-SVG herunterladen
 
 Installation
 
-1. Clone this repository:bash
-git clone https://github.com/coffeemesh/zenbook-webcam-toggle.git
-cd zenbook-webcam-toggle
-2. Run the interactive installer as your regular user (do not run with sudo; the script will ask for sudo when needed):bash
+Clone the repository and run install.sh as your normal user (do not run with sudo; the script will prompt for sudo when installing system files):
+bash
+git clone <your-repo-url>
+cd <your-repo-directory>
 chmod +x install.sh uninstall.sh
 ./install.sh
-3. Log out and log back in once so your user session picks up the new webcam-toggle group membership.
-4. Press Fn + F10 (or F10 if Fn Lock is active) to toggle your webcam.
+
+During installation, the script will:
+1. Auto-detect your internal webcam's USB Bus ID (e.g., 1-3) and ask you to confirm.
+2. Detect any associated IR camera interface (e.g., 1-3:1.2) and ask if you want it kept disabled.
+3. Install the helper scripts, systemd services, udev rules, and a restricted sudoers rule.
+4. Bind the WebCam hardware key in KDE Plasma (kglobalshortcutsrc).
+
+Usage
+
+• Keyboard Shortcut: Press the dedicated Webcam key on your ZenBook keyboard. You should see a desktop notification indicating whether the camera is enabled or disabled.
+• Manual Toggle (CLI):bash
+zenbook-webcam-toggle
+
+• Check Current State:bash
+cat /var/lib/zenbook-webcam-state
+
+
+Configuration
+
+Settings are stored in /etc/zenbook-webcam.conf:
+ini
+BUS_ID="1-3"
+IR_INTERFACE="1-3:1.2"
+DISABLE_IR="true"
+
+Note: If a BIOS update or hardware change alters your internal USB bus topology, simply re-run ./install.sh to update BUS_ID.
 
 Uninstallation
 
-To cleanly remove all scripts, udev rules, systemd units, and sudoers entries—and re-enable the webcam if it is currently disabled:
+Run uninstall.sh as your normal user to re-enable the webcam, remove all system files, rules, services, and clean up the KDE shortcut:
 bash
 ./uninstall.sh
-
-How It Works & Security Model
-
-1. USB Bus Binding (/usr/local/bin/zenbook-webcam-toggle):
-Requests a fixed bind or unbind action from a root-owned helper.
-2. Scoped sudoers Rule (/etc/sudoers.d/zenbook-webcam-toggle):
-Members of the webcam-toggle group may run only explicit bind, unbind, and state actions for /usr/local/libexec/zenbook-webcam-control.
-The helper reads the root-owned /etc/zenbook-webcam.conf, validates USB IDs, and performs the sysfs writes. No shell interpreters or arbitrary file-writing tools are permitted.
-3. Boot Persistence (webcam-persist.service):
-A oneshot systemd unit checks /var/lib/zenbook-webcam-state at multi-user.target and unbinds the USB device if the camera was left disabled.
-4. IR Camera Block (/etc/udev/rules.d/99-zenbook-disable-ir.rules):
-If enabled during setup, unbinds uvcvideo from the specific IR USB interface (e.g., 1-3:1.2) whenever the USB device binds.
-
-Troubleshooting
-
-• Fn + F10 asks for a password or does nothing:
-Make sure you logged out and back in after running ./install.sh so groups includes webcam-toggle.
-• Shortcut wasn't bound automatically (GNOME or older Plasma):
-Open your desktop environment's Keyboard Shortcuts settings and bind the WebCam key (Fn + F10) to /usr/local/bin/zenbook-webcam-toggle.
-• Wrong USB device detected:
-Check your camera's bus ID with lsusb -t or grep -i "UVC" /sys/bus/usb/devices/*/product, update BUS_ID in /etc/zenbook-webcam.conf, and restart webcam-persist.service.
-
-License
-
-This project is licensed under the MIT License.
