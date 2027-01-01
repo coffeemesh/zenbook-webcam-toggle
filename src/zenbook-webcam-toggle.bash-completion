@@ -1,0 +1,13 @@
+_zenbook_webcam_toggle_completion() {
+    local current="${COMP_WORDS[COMP_CWORD]}"
+
+    COMPREPLY=()
+
+    if (( COMP_CWORD == 1 )); then
+        mapfile -t COMPREPLY < <(
+            compgen -W "toggle status --help -h" -- "$current"
+        )
+    fi
+}
+
+complete -F _zenbook_webcam_toggle_completion zenbook-webcam-toggle

@@ -11,6 +11,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 CONTROL_SRC="$SCRIPT_DIR/src/zenbook-webcam-control"
 TOGGLE_SRC="$SCRIPT_DIR/src/zenbook-webcam-toggle"
+COMPLETION_SRC="$SCRIPT_DIR/src/zenbook-webcam-toggle.bash-completion"
 SERVICE_SRC="$SCRIPT_DIR/src/webcam-persist.service"
 EVENT_SERVICE_SRC="$SCRIPT_DIR/src/webcam-event-restore.service"
 
@@ -52,7 +53,12 @@ choose_index() {
     done
 }
 
-for file in "$CONTROL_SRC" "$TOGGLE_SRC" "$SERVICE_SRC" "$EVENT_SERVICE_SRC"; do
+for file in \
+    "$CONTROL_SRC" \
+    "$TOGGLE_SRC" \
+    "$COMPLETION_SRC" \
+    "$SERVICE_SRC" \
+    "$EVENT_SERVICE_SRC"; do
     [[ -f "$file" ]] || {
         echo "Required file is missing: $file" >&2
         exit 1
@@ -169,6 +175,8 @@ sudo install -o root -g root -D -m 0755 \
     "$TOGGLE_SRC" /usr/local/bin/zenbook-webcam-toggle
 sudo install -o root -g root -D -m 0755 \
     "$CONTROL_SRC" /usr/local/libexec/zenbook-webcam-control
+sudo install -o root -g root -D -m 0644 \
+    "$COMPLETION_SRC" /etc/bash_completion.d/zenbook-webcam-toggle
 
 {
     printf 'BUS_ID="%s"\n' "$BUS_ID"
@@ -184,7 +192,7 @@ sudo chmod 0644 /etc/zenbook-webcam.conf
 sudo install -d -o root -g root -m 0755 /etc/sudoers.d
 sudoers_stage="/etc/sudoers.d/zenbook-webcam-toggle.new"
 
-printf '%s ALL=(root) NOPASSWD: /usr/local/libexec/zenbook-webcam-control toggle\n' \
+printf '%s ALL=(root) NOPASSWD: /usr/local/libexec/zenbook-webcam-control toggle, /usr/local/libexec/zenbook-webcam-control status\n' \
     "$TARGET_USER" | sudo tee "$sudoers_stage" >/dev/null
 sudo chown root:root "$sudoers_stage"
 sudo chmod 0440 "$sudoers_stage"

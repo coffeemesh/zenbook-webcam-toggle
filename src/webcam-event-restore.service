@@ -1,5 +1,5 @@
 [Unit]
-Description=Restore ASUS ZenBook Webcam State After USB Appearance
+Description=Restore saved webcam state when the webcam USB device is added
 After=local-fs.target
 
 [Service]

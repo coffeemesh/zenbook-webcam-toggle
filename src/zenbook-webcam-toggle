@@ -3,11 +3,54 @@ set -euo pipefail
 
 CONTROL="/usr/local/libexec/zenbook-webcam-control"
 
-if ! result="$(sudo "$CONTROL" toggle 2>&1)"; then
+PROJECT_URL="https://github.com/coffeemesh/zenbook-webcam-toggle"
+ISSUES_URL="${PROJECT_URL%/}/issues"
+
+usage() {
+    printf '%s\n' \
+        'Usage:' \
+        '  zenbook-webcam-toggle [toggle]' \
+        '  zenbook-webcam-toggle status' \
+        '  zenbook-webcam-toggle --help' \
+        '' \
+        'With no command, toggles the webcam.' \
+        'status     Show whether the webcam is enabled, disabled, or not present.' \
+        '--help     Show this help.'
+    printf '\nProject: %s\nIssues:  %s\n' "$PROJECT_URL" "$ISSUES_URL"
+}
+
+if [[ $# -gt 1 ]]; then
+    echo "Unexpected arguments." >&2
+    usage >&2
+    exit 2
+fi
+
+action="${1:-toggle}"
+
+case "$action" in
+    --help|-h|help)
+        usage
+        exit 0
+        ;;
+    toggle|status)
+        ;;
+    *)
+        echo "Unknown command: $action" >&2
+        usage >&2
+        exit 2
+        ;;
+esac
+
+if ! result="$(sudo "$CONTROL" "$action" 2>&1)"; then
     logger -t zenbook-webcam-toggle -- "$result" || true
     notify-send -a "System" -i dialog-error "ZenBook Webcam" \
-        "Could not toggle camera: $result" || true
+        "Could not $action camera: $result" || true
     exit 1
+fi
+
+if [[ "$action" == "status" ]]; then
+    printf '%s\n' "$result"
+    exit 0
 fi
 
 case "$result" in

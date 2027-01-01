@@ -158,7 +158,7 @@ if [[ -f "$CONF_FILE" ]]; then
 fi
 
 case "$action" in
-    bind|unbind|toggle|state|restore|bind-ir|unbind-ir)
+    bind|unbind|toggle|status|state|restore|bind-ir|unbind-ir)
         ;;
     *)
         fail "unsupported action"
@@ -202,6 +202,19 @@ case "$action" in
                 fail "could not save enabled state"
             fi
             printf '%s\n' enabled
+        fi
+        ;;
+
+    status)
+        [[ $# -eq 0 ]] || fail "unexpected arguments"
+        validate_usb_id "$BUS_ID" || fail "invalid or missing BUS_ID"
+
+        if ! usb_device_exists; then
+            printf '%s\n' "not present"
+        elif usb_device_bound; then
+            printf '%s\n' enabled
+        else
+            printf '%s\n' disabled
         fi
         ;;
 

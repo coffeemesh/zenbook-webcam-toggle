@@ -1,5 +1,5 @@
 [Unit]
-Description=Restore ASUS ZenBook Webcam State on Boot
+Description=Restore saved webcam state during system startup
 After=local-fs.target
 Before=graphical.target
 

@@ -11,6 +11,7 @@ echo "Uninstalling ZenBook Webcam Toggle..."
 USER_FILE="/var/lib/zenbook-webcam-installed-user"
 IR_RULE="/etc/udev/rules.d/99-zenbook-disable-ir.rules"
 RESTORE_RULE="/etc/udev/rules.d/99-zenbook-webcam-restore.rules"
+COMPLETION_FILE="/etc/bash_completion.d/zenbook-webcam-toggle"
 
 INSTALL_USER=""
 if sudo test -r "$USER_FILE"; then
@@ -109,6 +110,7 @@ sudo rm -f /etc/sudoers.d/zenbook-webcam-toggle
 sudo rm -f /etc/sudoers.d/zenbook-webcam-toggle.new
 sudo rm -f /usr/local/bin/zenbook-webcam-toggle
 sudo rm -f /usr/local/libexec/zenbook-webcam-control
+sudo rm -f "$COMPLETION_FILE"
 sudo rm -f /etc/zenbook-webcam.conf
 sudo rm -f /var/lib/zenbook-webcam-state
 sudo rm -f "$USER_FILE"
