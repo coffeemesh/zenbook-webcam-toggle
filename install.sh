@@ -190,7 +190,8 @@ sudo chown root:root /etc/zenbook-webcam.conf
 sudo chmod 0644 /etc/zenbook-webcam.conf
 
 sudo install -d -o root -g root -m 0755 /etc/sudoers.d
-sudoers_stage="/etc/sudoers.d/zenbook-webcam-toggle.new"
+sudoers_stage="$(sudo mktemp /etc/sudoers.d/zenbook-webcam-toggle.XXXXXX)"
+trap 'sudo rm -f -- "$sudoers_stage"' EXIT
 
 printf '%s ALL=(root) NOPASSWD: /usr/local/libexec/zenbook-webcam-control toggle, /usr/local/libexec/zenbook-webcam-control status\n' \
     "$TARGET_USER" | sudo tee "$sudoers_stage" >/dev/null
@@ -198,12 +199,12 @@ sudo chown root:root "$sudoers_stage"
 sudo chmod 0440 "$sudoers_stage"
 
 if ! sudo visudo -cf "$sudoers_stage"; then
-    sudo rm -f "$sudoers_stage"
     echo "Invalid sudoers rule; installation stopped." >&2
     exit 1
 fi
 
 sudo mv -f "$sudoers_stage" /etc/sudoers.d/zenbook-webcam-toggle
+trap - EXIT
 sudo visudo -c >/dev/null
 
 printf '%s\n' "$TARGET_USER" |
@@ -224,7 +225,7 @@ sudo chmod 0644 "$RESTORE_RULE"
 if [[ "$DISABLE_IR_CONF" == "true" ]]; then
     {
         printf '# Managed by zenbook-webcam installer\n'
-        printf 'ACTION=="add", SUBSYSTEM=="usb", KERNEL=="%s", DRIVER=="uvcvideo", RUN+="/usr/local/libexec/zenbook-webcam-control unbind-ir"\n' \
+        printf 'ACTION=="add|bind", SUBSYSTEM=="usb", KERNEL=="%s", DRIVER=="uvcvideo", RUN+="/usr/local/libexec/zenbook-webcam-control unbind-ir"\n' \
             "$IR_INTERFACE"
     } | sudo tee "$IR_RULE" >/dev/null
 

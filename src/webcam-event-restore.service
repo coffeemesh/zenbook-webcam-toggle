@@ -7,7 +7,42 @@ Type=oneshot
 ExecStart=/usr/local/libexec/zenbook-webcam-control restore
 User=root
 Group=root
+
+# Existing Settings
 PrivateTmp=true
 ProtectHome=true
 NoNewPrivileges=true
 ProtectKernelModules=true
+UMask=0077
+
+# Filesystem & Device Access
+ProtectSystem=strict
+ReadWritePaths=/run/lock /sys/bus/usb/drivers /sys/devices
+PrivateDevices=true
+DevicePolicy=closed
+ProtectProc=invisible
+ProcSubset=pid
+
+# Kernel & System Protection
+ProtectKernelTunables=true
+ProtectKernelLogs=true
+ProtectControlGroups=true
+ProtectHostname=true
+ProtectClock=true
+
+# Privileges & Capabilities
+CapabilityBoundingSet=
+RestrictSUIDSGID=true
+PrivateUsers=true
+LockPersonality=true
+MemoryDenyWriteExecute=true
+RestrictRealtime=true
+
+# Namespaces, Network & Syscalls
+PrivateNetwork=true
+RestrictNamespaces=true
+RestrictAddressFamilies=none
+IPAddressDeny=any
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged @resources

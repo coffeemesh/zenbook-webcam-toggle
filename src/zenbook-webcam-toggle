@@ -19,6 +19,16 @@ usage() {
     printf '\nProject: %s\nIssues:  %s\n' "$PROJECT_URL" "$ISSUES_URL"
 }
 
+notify() {
+    local icon="$1"
+    local title="$2"
+    local body="$3"
+
+    if command -v notify-send >/dev/null 2>&1; then
+        notify-send -a "System" -i "$icon" "$title" "$body" >/dev/null 2>&1 || true
+    fi
+}
+
 if [[ $# -gt 1 ]]; then
     echo "Unexpected arguments." >&2
     usage >&2
@@ -41,10 +51,11 @@ case "$action" in
         ;;
 esac
 
-if ! result="$(sudo "$CONTROL" "$action" 2>&1)"; then
-    logger -t zenbook-webcam-toggle -- "$result" || true
-    notify-send -a "System" -i dialog-error "ZenBook Webcam" \
-        "Could not $action camera: $result" || true
+if ! result="$(sudo -n "$CONTROL" "$action" 2>&1 || sudo "$CONTROL" "$action" 2>&1)"; then
+    clean_err="${result#zenbook-webcam-control: }"
+    echo "zenbook-webcam-toggle: $clean_err" >&2
+    logger -t zenbook-webcam-toggle -- "$clean_err" || true
+    notify dialog-error "ZenBook Webcam" "Could not $action camera: $clean_err"
     exit 1
 fi
 
@@ -55,18 +66,18 @@ fi
 
 case "$result" in
     disabled)
-        notify-send -a "System" -i camera-off-symbolic \
-            "Webcam" "Camera Disabled" || true
+        printf '%s\n' "Camera Disabled"
+        notify camera-off-symbolic "Webcam" "Camera Disabled"
         ;;
     enabled)
-        notify-send -a "System" -i camera-on-symbolic \
-            "Webcam" "Camera Enabled" || true
+        printf '%s\n' "Camera Enabled"
+        notify camera-on-symbolic "Webcam" "Camera Enabled"
         ;;
     *)
-        logger -t zenbook-webcam-toggle \
+        echo "zenbook-webcam-toggle: Unexpected response from control script: $result" >&2
+        logger -t zenbook-webcam-toggle -- \
             "Unexpected response from control script: $result" || true
-        notify-send -a "System" -i dialog-error \
-            "ZenBook Webcam" "Unexpected response from control script" || true
+        notify dialog-error "ZenBook Webcam" "Unexpected response from control script"
         exit 1
         ;;
 esac

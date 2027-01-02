@@ -1,6 +1,6 @@
 # shellcheck shell=bash
 _zenbook_webcam_toggle_completion() {
-    local current="${COMP_WORDS[COMP_CWORD]}"
+    local current="${COMP_WORDS[COMP_CWORD]:-}"
 
     COMPREPLY=()
 
